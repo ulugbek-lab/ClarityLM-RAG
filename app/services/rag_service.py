@@ -100,13 +100,16 @@ class RAGService:
 
     def answer(self, question: str, use_rag: bool = True) -> tuple[str, list[dict]]:
         sources = []
-        if use_rag and self._settings.rag_enabled:
+        use_rag = use_rag and self._settings.rag_enabled
+        if use_rag:
             vector = self._embeddings.embed_texts([question])[0]
             candidates = self._qdrant.search(vector, self._settings.top_k)
             eligible = [x for x in candidates if x['score']
                         >= self._settings.min_score]
             sources = eligible[:self._settings.max_sources]
         context, included = self._build_context(sources)
+        if use_rag and not included:
+            return 'No relevant document excerpts were found. Upload a relevant document or turn RAG off.', []
         prompt = self._build_prompt(question, context, use_rag)
         answer = self._clean_answer(self._llm.generate(prompt))
         return answer, included
