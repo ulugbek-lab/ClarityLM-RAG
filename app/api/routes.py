@@ -57,6 +57,9 @@ def ingest_path(payload: IngestPathRequest, request: Request,
 
 @router.post('/query', response_model=QueryResponse)
 def query(payload: QueryRequest, rag: RAGService = Depends(get_rag_service)) -> QueryResponse:
-    answer, sources = rag.answer(payload.question, use_rag=payload.use_rag)
+    try:
+        answer, sources = rag.answer(payload.question, use_rag=payload.use_rag)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     formatted_sources = [format_source(source) for source in sources]
     return QueryResponse(answer=answer, sources=[SourceItem(**source) for source in formatted_sources])
