@@ -17,18 +17,56 @@ A portfolio-focused, full-stack retrieval-augmented generation (RAG) application
 
 ## Architecture
 
-```text
-Browser (React + TypeScript, Vite)
-           | /api/* development proxy
-           v
-FastAPI: /health, /upload, /query
-           |
-         RAGService
-          /      \
-MiniLM embeddings  TinyLlama 1.1B + ClarityLM LoRA adapter
-          |
-        Qdrant Cloud
+```mermaid
+flowchart TD
+    UI[React and TypeScript chat] --> API[FastAPI]
+    API --> Upload[Document ingestion]
+    Upload --> Extract[Text extraction and chunking]
+    Extract --> Embed[MiniLM embeddings]
+    Embed --> DB[(Qdrant)]
+    API --> Query[Question and RAG toggle]
+    Query -->|RAG on| Search[Embed question and retrieve]
+    DB --> Search
+    Search --> Filter[Similarity filter and context budget]
+    Filter -->|Relevant excerpts| Prompt[Context-augmented prompt]
+    Filter -->|No eligible excerpts| Empty[Insufficient-context response]
+    Query -->|RAG off| Plain[Model-only prompt]
+    Prompt --> LLM[TinyLlama plus ClarityLM LoRA]
+    Plain --> LLM
+    LLM --> Answer[Answer and retrieved source excerpts]
+    Answer --> UI
+    Empty --> UI
 ```
+
+## Fine-tuned model: training evidence
+
+ClarityLM uses TinyLlama 1.1B Chat with a LoRA adapter trained using 4-bit QLoRA. The companion repository records the original training run, including checkpoint-derived metrics and the complete logged history.
+
+| Metric | Historical training result |
+| --- | ---: |
+| Instruction examples (notebook configuration) | 7,000 |
+| Completed epochs / optimizer steps | 2 / 3,500 |
+| First → last logged training loss | 1.4868 → 1.1513 |
+| Relative training loss reduction | 22.57% |
+| First → last logged training token accuracy | 61.86% → 69.47% |
+| Saved adapter parameters | 1,126,400 |
+| Adapter size | 2.16 MiB |
+
+![ClarityLM training loss](https://raw.githubusercontent.com/ulugbek-lab/ClarityLM/main/evaluation/training_loss.svg)
+
+![ClarityLM training token accuracy](https://raw.githubusercontent.com/ulugbek-lab/ClarityLM/main/evaluation/token_accuracy.svg)
+
+[Training report and provenance](https://github.com/ulugbek-lab/ClarityLM/blob/main/evaluation/training_report.md) · [Metrics JSON](https://github.com/ulugbek-lab/ClarityLM/blob/main/evaluation/training_metrics.json)
+
+These are historical training metrics, not held-out validation, answer correctness or RAG retrieval accuracy. The local RAG adapter has not been independently matched to the archived checkpoint. The backend loads a base model and PEFT adapter without configuring 4-bit inference.
+
+To compare your local adapter with the recorded final checkpoint, run from the repository root (adjust the path if using a different adapter directory):
+
+```bash
+shasum -a 256 clarityLM/adapter_model.safetensors
+```
+
+Expected SHA-256 for the archived adapter: `ccff7a4cb1c28dfa9482a09b9bcf3d55c61929d88994e1ef28c47c7d69eaa1f0`. A matching hash establishes identical weight-file bytes, not identical runtime behavior.
 
 ## Retrieval and generation defaults
 
@@ -118,7 +156,7 @@ Frontend: http://127.0.0.1:5173. The Vite proxy maps `/api/*` to FastAPI at `127
 
 For local development only, enable folder ingestion with `ENABLE_INGEST_PATH=true` in `.env`. Do **not** enable it on a publicly accessible server.
 
-## Test / verify
+## Testing and verification
 
 ```bash
 conda activate claritylm_env
@@ -127,14 +165,28 @@ python -m compileall -q app utils
 cd frontend && npm run build
 ```
 
-For the full integration test, start both servers, upload a TXT file containing `The project code is ORBIT-42.`, and ask `What is the project code?` with RAG enabled. The response should include a source matching your uploaded file. Repeat with RAG off (zero retrieved sources). See `PHASE4_CHECKLIST.md`.
+### Integration smoke test
+
+Start both servers using the local setup instructions, then verify the following:
+
+| Scenario | Expected behavior |
+| --- | --- |
+| GET `/health` | `{"status":"ok"}` |
+| Upload a TXT containing `The project code is ORBIT-42.` | Successful ingestion with a positive chunk count |
+| Ask `What is the project code?` with RAG on | Relevant source from the uploaded file; inspect the answer against the excerpt |
+| Repeat with RAG off | No retrieved sources |
+| Upload changed content under the same filename | Updated document chunks retrieved instead of the previous version |
+| Unsupported extension or upload larger than 5 MiB | Appropriate validation error |
+| Narrow browser viewport | Usable layout, including loading, empty and error states |
+
+Use a dedicated test collection in Qdrant to avoid replacing real documents. These steps are verification instructions, not a claim that the current revision has passed an integration benchmark. Keep `.env`, adapter weights and generated caches out of version control.
 
 ## Deployment limitations
 
-This repository is designed primarily for **local portfolio demonstrations**, not an unrestricted public service. A public deployment would require authentication, abuse controls / rate limits, upload isolation, privacy / retention policy, and a model inference host with sufficient RAM (and preferably GPU). A static frontend by itself cannot perform inference if the backend is offline. Chat history and displayed upload list exist only in browser memory, while indexed documents persist in Qdrant. Retrieved excerpts can contain untrusted instructions; prompt wording is not a security boundary. The loader does not configure 4-bit inference. No measured retrieval accuracy, answer faithfulness, latency or cost benchmark is established here.
+This repository is designed primarily for **local portfolio demonstrations**, not an unrestricted public service. A public deployment would require authentication, account isolation, abuse controls / rate limits, upload isolation, document deletion controls, privacy / retention policy, and a model inference host with sufficient RAM (and preferably GPU). A static frontend by itself cannot perform inference if the backend is offline. Chat history and displayed upload list exist only in browser memory, while indexed documents persist in Qdrant. Retrieved excerpts can contain untrusted instructions; prompt wording is not a security boundary. The loader does not configure 4-bit inference. No measured retrieval accuracy, answer faithfulness, latency or cost benchmark is established here.
 
 ## Related work
 
-ClarityLM fine-tuning notebook: https://github.com/ulugbek-lab/ClarityLM
+[ClarityLM model fine-tuning](https://github.com/ulugbek-lab/ClarityLM) — notebook, training report and checkpoint evidence.
 
-This project adapts the architecture of the earlier `jaydari_rag` learning project and adds document uploads, a RAG toggle, and a TypeScript chat interface.
+ClarityLM-RAG extends the earlier [RAG learning implementation](https://github.com/ulugbek-lab/jaydari_rag) with document uploads, a RAG toggle and a TypeScript chat interface.
