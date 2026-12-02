@@ -1,5 +1,6 @@
 from typing import Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+from typing import Annotated
 
 
 class IngestPathRequest(BaseModel):
@@ -25,7 +26,7 @@ class SourceItem(BaseModel):
 
 
 class QueryRequest(BaseModel):
-    question: str = Field(min_length=3)
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=4000)]
     use_rag: bool = True
 
 
